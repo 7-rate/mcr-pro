@@ -238,17 +238,26 @@ void sensors_init() {
 }
 
 /*
- * 概要：センサーの更新
+ * 概要：1ms周期で更新するセンサー群
  * 引数：なし
  * 戻り値：なし
- * 詳細：メインタスク
+ * 詳細：走行制御に必要なセンサーの更新。ソフト1msタスクから呼び出す。
  */
-void sensors_update_period() {
+void sensors_update_1ms() {
     slope_update();
+    centrifugal_force_update();
+}
+
+/*
+ * 概要：100ms周期で更新するセンサー群
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：バッテリー電圧、DIPスイッチ、ボタンの更新。100msタスクから呼び出す。
+ */
+void sensors_update_100ms() {
     battery_update();
     dip_switch_update();
     button_update();
-    centrifugal_force_update();
 }
 
 /*

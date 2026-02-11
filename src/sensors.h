@@ -25,7 +25,8 @@
 extern void button_screen_update();
 extern void encoder_reset();
 extern void sensors_init();
-extern void sensors_update_period();
+extern void sensors_update_1ms();
+extern void sensors_update_100ms();
 extern void sensors_update_interrupt();
 
 /***********************************/

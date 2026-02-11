@@ -284,6 +284,22 @@ void mcr_logger::logging_end() {
     // sd.end();
 }
 
+/*
+ * 概要：リングバッファからSDカードにデータを書き出す
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：リングバッファに512byte以上溜まっていれば、SDカードに書き出す。
+ *       非同期タスクから呼び出すこと。
+ */
+void mcr_logger::drain() {
+    if ( logging && !fault ) {
+        size_t n = rb.bytesUsed();
+        if ( n >= 512 && !file.isBusy() ) {
+            rb.writeOut( 512 );
+        }
+    }
+}
+
 /***********************************/
 /* Global functions                */
 /***********************************/

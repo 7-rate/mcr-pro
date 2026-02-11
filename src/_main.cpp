@@ -24,6 +24,7 @@
 #include "motor_control.h"
 #include "line_sensor.h"
 #include "features.h"
+#include "scheduler.h"
 
 /******************************************************************/
 /* Definitions                                                    */
@@ -65,7 +66,6 @@ time_measure running_timer;                 // 走行時間計測用タイマー
 
 // ロガー関連
 mcr_logger logger;
-s4 log_interval;
 s4 target_speed_now;
 
 // ブザー関連
@@ -1049,11 +1049,80 @@ void failsafe() {
 /*******************************/
 /* Task functions              */
 /*******************************/
+
 /*
- * 概要：1ms周期で動くタイマタスク
+ * 概要：ログデータをラッチし、リングバッファに文字列として格納する
  * 引数：なし
  * 戻り値：なし
- * 詳細：1ms周期で動くタイマタスク
+ * 詳細：10msタスクから呼び出す。ISRで更新されるデータはnoInterrupts()で保護して読み取る。
+ */
+static void log_latch() {
+    /* ISR側のデータを一括読み取り */
+    noInterrupts();
+    s4 snap_line_error = ls.line_error;
+    s2 snap_steer_angle = steer_angle;
+    u1 snap_line_digital = ls.line_digital;
+    s2 snap_sv = SV;
+    s4 snap_speed = speed;
+    interrupts();
+
+    /* メインループ側のデータ(排他不要) */
+    char buf[256];
+    mini_snprintf( buf, 256, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", run_mode, run_status, snap_line_error, snap_steer_angle, snap_line_digital,
+                   FL, FR, RL, RR, snap_sv, snap_speed, battery_voltage, slope_status, target_speed_now );
+
+    logger.put_log( buf );
+}
+
+/*
+ * 概要：SDカードへのログ書き込み(非同期)
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：リングバッファにデータが溜まっていれば、SDカードに書き出す。
+ *       メインループの非同期タスクとして毎回呼び出す。
+ */
+static void log_write() {
+    logger.drain();
+}
+
+/*
+ * 概要：ソフト1msタスク
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：走行制御に関するタスク。スケジューラからディスパッチされる。
+ */
+void task_soft_1ms() {
+    target_speed_update();
+    sensors_update_1ms();
+    ruuning();
+}
+
+/*
+ * 概要：10msタスク
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：ログラッチとLED制御を行う。スケジューラからディスパッチされる。
+ */
+void task_10ms() {
+    log_latch();
+    indicator_exec();
+}
+
+/*
+ * 概要：100msタスク
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：バッテリー電圧、DIPスイッチ、ボタンの更新を行う。スケジューラからディスパッチされる。
+ */
+void task_100ms() {
+    sensors_update_100ms();
+}
+
+/*
+ * 概要：1ms周期で動くタイマタスク(ISR)
+ * 引数：なし
+ * 戻り値：なし
+ * 詳細：ハードリアルタイムタスク。センサ読み取り、PID制御、モータ出力を行う。
  *      0.5ms以上かかる処理はこのタスク内で行わないこと
  * 備考：割り込みコンテキストで実行される
  */
@@ -1061,17 +1130,8 @@ void timer_1ms_task( timer_callback_args_t* p_args ) {
     sensors_update_interrupt();
     servo_control();
     motor_control();
-
-    if ( log_interval++ > 10 ) {
-        char buf[256];
-        mini_snprintf( buf, 256, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", run_mode, run_status, ls.line_error, steer_angle, ls.line_digital, FL,
-                       FR, RL, RR, SV, speed, battery_voltage, slope_status, target_speed_now );
-
-        logger.put_log( buf );
-        log_interval = 0;
-    }
-
     bz.process_1ms();
+    scheduler_tick();
 }
 
 /***********************************/
@@ -1090,6 +1150,7 @@ void setup() {
     nvm_load();
 
     indicator_init();
+    scheduler_init();
 
     fsp_timer.begin( TIMER_MODE_PERIODIC, AGT_TIMER, 1, 24000 - 1, 1, (timer_source_div_t)TIMER_SOURCE_DIV_1, timer_1ms_task );
     IRQManager::getInstance().addPeripheral( IRQ_AGT, (void*)fsp_timer.get_cfg() );
@@ -1103,13 +1164,16 @@ void setup() {
 }
 
 void loop() {
-    target_speed_update();
-    sensors_update_period();
+    /* 周期タスクのディスパッチ(1ms > 10ms > 100ms の優先度順) */
+    scheduler_dispatch();
+
+    /* 非同期タスク */
+    log_write();
+
     if ( run_mode == RUN_STOP || run_mode == RUN_TEST_MOTOR || run_mode == RUN_TEST_TRACE || run_mode == RUN_TEST_ANGLE ) {
         screen_exec();
     }
-    ruuning();
-    indicator_exec();
+
     failsafe();
 
     // テストモードのときはシェルを実行する

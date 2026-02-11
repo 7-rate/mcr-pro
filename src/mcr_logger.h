@@ -61,6 +61,14 @@ class mcr_logger {
             rb.print( '\n' );
         }
     }
+    /*
+     * 概要：リングバッファからSDカードにデータを書き出す
+     * 引数：なし
+     * 戻り値：なし
+     * 詳細：リングバッファに512byte以上溜まっていれば、SDカードに書き出す。
+     *       非同期タスクから呼び出すこと。
+     */
+    void drain();
     void ls();
     void cat( const char* filename );
     bool is_fault() {
